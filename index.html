@@ -1,0 +1,40 @@
+<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ELITE-KOPACZ admin</title>
+<style>body{background:radial-gradient(circle at top,#23204a,#0e1017 60%) fixed #0e1017;color:#eef;font:15px system-ui;max-width:760px;margin:auto;padding:20px}
+section{background:#1a1d29;border:1px solid #2e3345;border-radius:14px;padding:16px;margin:12px 0}input,select,button{font:inherit;color:#eef;background:#11131a;border:1px solid #343949;border-radius:9px;padding:9px 11px;margin:3px}
+button{background:#7c5cff;border:0;cursor:pointer}table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-top:1px solid #2e3345}.off{opacity:.45;text-decoration:line-through}code{user-select:all}[hidden]{display:none}</style>
+<h1>ELITE-KOPACZ admin</h1><p id="msg"></p>
+<section id="login"><input id="pw" type="password" placeholder="hasło panelu"><input id="tok" type="password" placeholder="token GitHub"><button id="in">Zaloguj</button></section>
+<div id="app" hidden><section><select id="type"><option value="3D">3 dni</option><option value="1M">30 dni</option><option value="1R">rok</option><option value="FOREVER">na zawsze</option></select>
+<input id="note" placeholder="dla kogo"><input id="count" type="number" value="1" min="1" max="50" style="width:70px"><button id="gen">Generuj</button></section>
+<section><input id="old" placeholder="dowolny kod AK-…"><button id="kill">Deaktywuj</button> <label>Wczytaj kopię <input type="file" id="load"></label></section>
+<section style="overflow-x:auto"><table id="list"></table></section></div>
+<script>
+const BLOB='Dpz7wJIsQRTpZXCuKbS79C4pXQtwg7WyPGDvf5Jo7m5vQ/xCKTnNegx5+LTRNdZXOTVzm7A+R2caTuHeq2OxQx5lbFGPODTA2+UwNIEa1neiK6XQJJC6X4M+CUNgTJCyb4jqoy5DbM0qUeIEF5tU',API='https://api.github.com/repos/piesiulek30-hub/lista/contents/';
+const $=id=>document.getElementById(id),enc=new TextEncoder(),dec=new TextDecoder();
+const b64=u=>{let s='';for(const x of new Uint8Array(u))s+=String.fromCharCode(x);return btoa(s)},un=s=>Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0));
+let aes,sign,token,codes=[],busy=false;
+async function open_(s){const d=un(s);return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:d.slice(0,12)},aes,d.slice(12)))}
+async function seal(t){const iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,enc.encode(t)));return b64([...iv,...c])}
+async function get(f){const r=await fetch(API+f+'?ref=main',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(r.status==404)return{text:''};if(!r.ok)throw Error('GitHub '+r.status+' (sprawdź token)');const j=await r.json();return{sha:j.sha,text:dec.decode(un(j.content))}}
+async function put(f,text,sha){const r=await fetch(API+f,{method:'PUT',headers:{Authorization:'Bearer '+token},body:JSON.stringify({message:'panel: '+f,content:b64(enc.encode(text)),sha,branch:'main'})});if(!r.ok)throw Error('Zapis '+f+': GitHub '+r.status+'. Spróbuj ponownie.')}
+const norm=c=>{c=c.toUpperCase().replace(/[^A-Z0-9]/g,'');return c.startsWith('AK')&&c.length==14?c.slice(2):c};
+const sha=async c=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('autokopacz-v1:'+norm(c))))].map(x=>x.toString(16).padStart(2,'0')).join('');
+async function publish(){const old=await get('lista.txt'),known=new Set();let body='v '+Date.now()+'\n';
+ for(const c of codes){const h=await sha(c.code);known.add(h);if(c.type)body+='+ '+h+' '+c.type+'\n';if(c.off)body+='- '+h+'\n'}
+ for(const l of old.text.split('\n'))if(/^[+-] /.test(l)&&!known.has(l.split(' ')[1]))body+=l.trim()+'\n';
+ const s=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},sign,enc.encode(body));await put('lista.txt',body+'sig '+b64(s)+'\n',old.sha)}
+async function pull(){const f=await get('kody.enc');codes=f.text?JSON.parse(dec.decode(await open_(f.text))):[];return f.sha}
+async function change(edit){if(busy)return;busy=true;$('msg').textContent='Zapisuję…';
+ try{const id=await pull();edit();await put('kody.enc',await seal(JSON.stringify(codes)),id);await publish();$('msg').textContent='Zapisane i wgrane ✔'}catch(e){$('msg').textContent=e.message}busy=false;draw()}
+function draw(){$('list').replaceChildren(...codes.map(c=>{const tr=document.createElement('tr');for(const t of [c.code,c.type||'stary',c.note||'']){const td=tr.insertCell();td.textContent=t;if(c.off)td.className='off'}
+ const b=document.createElement('button');b.textContent=c.off?'Przywróć':'Deaktywuj';b.onclick=()=>{const off=!c.off;change(()=>{const x=codes.find(y=>y.code==c.code);if(x)x.off=off})};tr.insertCell().append(b);return tr}))}
+$('in').onclick=async()=>{try{const d=un(BLOB),base=await crypto.subtle.importKey('raw',enc.encode($('pw').value.trim()),'PBKDF2',false,['deriveKey']);
+ aes=await crypto.subtle.deriveKey({name:'PBKDF2',salt:d.slice(0,16),iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ let k;try{k=await open_(b64(d.slice(16)))}catch(e){throw Error('Złe hasło')}
+ sign=await crypto.subtle.importKey('pkcs8',k,{name:'ECDSA',namedCurve:'P-256'},false,['sign']);token=$('tok').value.trim();await pull();draw();$('login').hidden=true;$('app').hidden=false;$('msg').textContent=''}catch(e){$('msg').textContent=e.message}};
+$('gen').onclick=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',n=Math.min(50,Math.max(1,+$('count').value||1)),fresh=[];
+ for(let i=0;i<n;i++){const r=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>a[x%32]).join('');fresh.push({code:'AK-'+r.slice(0,8)+'-'+r.slice(8),type:$('type').value,note:$('note').value})}
+ change(()=>codes.unshift(...fresh))};
+$('kill').onclick=()=>{const v=$('old').value.trim().toUpperCase();if(norm(v).length<8)return;change(()=>{const f=codes.find(c=>norm(c.code)==norm(v));if(f)f.off=true;else codes.unshift({code:v,off:true})})};
+$('load').onchange=async e=>{try{const add=JSON.parse(await e.target.files[0].text());change(()=>{for(const c of add){if(c.type&&norm(c.code).length<16)c.off=true;if(!codes.some(x=>x.code==c.code))codes.push(c)}})}catch(x){$('msg').textContent='Zły plik'}};
+</script></html>
